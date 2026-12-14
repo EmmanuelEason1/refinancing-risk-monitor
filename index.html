@@ -1,0 +1,36 @@
+<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Refinancing Risk Monitor</title>
+<style>body{margin:auto;max-width:1050px;padding:28px;background:#0b1523;color:#edf4fc;font:16px/1.6 system-ui}h1{font-size:clamp(2.3rem,6vw,4.7rem);letter-spacing:-.06em;line-height:1;margin:.4em 0}h2{line-height:1.2}small,a,.tag{color:#86e6ca}.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(210px,1fr));gap:14px}section,article{padding:20px;background:#132339;border:1px solid #294057;border-radius:14px;margin:14px 0}strong.metric{display:block;font-size:2rem;color:#86e6ca}input{max-width:95%;font:inherit;padding:6px}svg{width:100%;height:auto}table{width:100%;text-align:left;border-collapse:collapse}td,th{border-bottom:1px solid #364960;padding:8px}p{max-width:78ch}</style>
+<header><span class="tag">MARKET INTELLIGENCE · EGRMGMT 534.01</span><h1>Refinancing Risk Monitor</h1><p>How much would it cost a leveraged U.S. company to refinance today, and how could that change over the next year?</p><p>Emmanuel Eason · Quantitative Finance Final Project</p></header>
+<p id="status" role="status">Loading market observations…</p><div class="grid" id="metrics"></div>
+<section><h2>Market interpretation</h2><p id="readout"></p><svg id="chart" viewBox="0 0 820 240" role="img" aria-label="Trailing year of synthetic refinancing yields"></svg></section>
+<section><h2>12-month refinancing scenarios</h2><p>Compare a lower-rate slowdown, unchanged markets, and a higher-rate inflation shock. Shocks are illustrative and carry no probability estimates.</p>
+<div class="grid"><label>Debt maturing ($ millions)<br><input id="debt" type="number" min="0" max="100000" value="100"></label><label>Existing fixed coupon (%)<br><input id="coupon" type="number" min="0" max="30" step="0.25" value="5"></label></div>
+<table><thead><tr><th>Scenario</th><th>Proxy yield</th><th>Annual interest</th><th>Change vs. existing</th></tr></thead><tbody id="cases"></tbody></table><p id="offset"></p></section>
+<section><h2>Method and limitations</h2><p>The proxy adds the five-year constant-maturity Treasury yield to the ICE BofA US High Yield Index option-adjusted spread. The two inputs are joined on observation date. The 30-observation change decomposes exactly into Treasury and credit-spread contributions. Interest expense equals debt principal times scenario yield, assuming a fixed-rate bullet refinance at par.</p><p>Index OAS is a broad credit-market measure over a spot curve. Adding it to a five-year Treasury yield creates a synthetic benchmark. Issuer leverage, rating, seniority, maturity, fees, and deal structure can move actual pricing. Scenarios ignore these factors and changes in principal.</p><p>Source series via FRED · <a href="https://fred.stlouisfed.org/series/DGS5">5-year Treasury</a> · <a href="https://fred.stlouisfed.org/series/BAMLH0A0HYM2">High-yield OAS</a>. Refreshes on open and every 15 minutes while open.</p></section>
+<script>
+const el=id=>document.getElementById(id), pct=x=>x.toFixed(2)+'%', bp=x=>(x>=0?'+':'')+Math.round(x*100)+' bp', money=x=>new Intl.NumberFormat('en-US',{style:'currency',currency:'USD',maximumFractionDigits:0,signDisplay:'auto'}).format(x);
+let latest;
+function scenarios(){
+ if(!latest)return;
+ const debt=el('debt').valueAsNumber*1e6,coupon=el('coupon').valueAsNumber;
+ if(!Number.isFinite(debt)||!Number.isFinite(coupon)||!el('debt').checkValidity()||!el('coupon').checkValidity()){el('cases').innerHTML='';el('offset').textContent='Enter a valid debt balance and coupon.';return;}
+ el('cases').innerHTML=[['Slowdown (−100 / +150 bp)',-.5+1],['Unchanged (0 / 0 bp)',0],['Inflation shock (+100 / +75 bp)',1.75]].map(([name,shock])=>{const y=latest[1]+latest[2]+shock;return '<tr><td>'+name+'</td><td>'+pct(y)+'</td><td>'+money(debt*y/100)+'</td><td>'+money(debt*(y-coupon)/100)+'</td></tr>'}).join('');
+ el('offset').textContent='Each 100 bp move in the proxy changes annual interest by '+money(debt/100)+'. In the slowdown scenario, spread widening exceeds the Treasury rally, raising the proxy by 50 bp.';
+}
+async function refresh(){try{
+ const res=await fetch('/data',{cache:'no-store'});if(!res.ok)throw Error();const rows=await res.json();
+ latest=rows.at(-1);const [date,t,s]=latest,prior=rows.at(-31),y=t+s;
+ const snapshot=res.headers.get('x-data-mode')==='snapshot'; const age=(Date.now()-Date.parse(date))/864e5;
+ el('status').textContent=(snapshot?'Saved FRED observations · live feed unavailable · latest: ':'Latest common observation: ')+date+(age>7?' · Data lag exceeds seven days':'');
+ el('metrics').innerHTML=[['5-year Treasury',t],['High-yield OAS',s],['Refinancing proxy',y]].map(([name,value])=>'<article>'+name+'<strong class="metric">'+pct(value)+'</strong></article>').join('');
+ const dt=t-prior[1],ds=s-prior[2],total=dt+ds;
+ const driver=Math.abs(dt)>=Math.abs(ds)?'Treasury yields':'credit spreads';
+ const easing=total<0?'eased':total>0?'tightened':'held steady';
+ el('readout').textContent='Over the last 30 shared observations, refinancing conditions '+easing+' as the proxy moved '+bp(total)+'. Treasury yields contributed '+bp(dt)+' and credit spreads contributed '+bp(ds)+'. The larger move came from '+driver+'. '+(dt*ds<0?'Rates and spreads partly offset each other. ':'')+(ds>0?'Wider spreads point to a higher market risk premium for lower-rated borrowers.':ds<0?'Narrower spreads point to a lower market risk premium for lower-rated borrowers.':'The credit premium was unchanged over this window.');
+ const data=rows.filter(r=>Date.parse(r[0])>=Date.parse(date)-365*864e5),values=data.map(r=>r[1]+r[2]), min=Math.floor(Math.min(...values)),max=Math.ceil(Math.max(...values))||min+1,span=max-min||1;
+ const coords=values.map((v,i)=>(60+i*735/Math.max(1,values.length-1))+','+(190-(v-min)*160/span)).join(' ');
+ el('chart').innerHTML='<path d="M60 30H795M60 190H795" stroke="#364960"/><polyline points="'+coords+'" fill="none" stroke="#86e6ca" stroke-width="3"/><g fill="#c3d3e6" font-size="15"><text x="4" y="35">'+max+'%</text><text x="4" y="195">'+min+'%</text><text x="60" y="222">'+data[0][0]+'</text><text x="795" y="222" text-anchor="end">'+date+'</text></g>';
+ scenarios();
+ }catch{el('status').textContent=latest?'Refresh unavailable. Showing last loaded observation '+latest[0]+'.':'Market feed unavailable. The page will retry automatically.';}}
+ el('debt').addEventListener('input',scenarios);el('coupon').addEventListener('input',scenarios);refresh();setInterval(refresh,900000);
+</script></html>
